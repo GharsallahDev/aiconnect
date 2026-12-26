@@ -3,8 +3,9 @@
 // events the wallet sends. The account names who answers before the first text or the result, a refused
 // call becomes a `WalletRequestError` with the provider's status, its own message for the site's developer
 // and the code the site words for the visitor (failures.ts), and a call refused with 401 renews the
-// credential once where the account can, then signs the visitor out of the credential it refused. A provider that
-// sends no byte for 5 minutes ends the call (providerSilence.ts).
+// credential once where the account can, then signs the visitor out of the credential it refused. A question OpenRouter
+// refuses because the visitor's credit does not cover the longest answer goes once more, limited to what the credit
+// pays for. A provider that sends no byte for 5 minutes ends the call (providerSilence.ts).
 
 import { refusalCodeOf } from '../failures.ts';
 import { untilStopped } from '../untilStopped.ts';
@@ -173,6 +174,27 @@ async function send(
   }
 }
 
+// Before it asks the model, OpenRouter holds the price of the longest answer a question allows, 65,536 tokens when it
+// sets no limit, and refuses a credit below that price even where the answer itself costs a fraction of it: "You
+// requested up to 65536 tokens, but can only afford 2410".
+const AFFORDABLE_MESSAGE = /\bcan only afford (\d+)\b/i;
+// The fewest tokens worth asking again for. A model that thinks first spends the limit on its thinking: on 26 December
+// 2026 Gemini 3.5 Flash gave under 200 characters at 1,024 tokens, a sentence cut short, and over 1,000 at 2,048.
+const SHORTEST_ANSWER = 2_048;
+// The share of OpenRouter's number to ask for. Two refusals a moment apart can give two numbers: measured the same day,
+// 3,244 then 3,192, and the exact number was refused again 2 times out of 10, where nine tenths of it never was.
+const SAFE_SHARE = 0.9;
+
+// The limit the visitor's credit pays for, when OpenRouter refused the question for its longest answer alone.
+function affordableLimit({ code, message }: WalletRequestError): number | null {
+  const tokens = code === 'account_no_credit' ? Number(AFFORDABLE_MESSAGE.exec(message)?.[1] ?? 0) : 0;
+  const limit = Math.floor(tokens * SAFE_SHARE);
+  return limit >= SHORTEST_ANSWER ? limit : null;
+}
+
+const limitedTo = (maxTokens: number, { request, ...call }: ChatCall): ChatCall => (
+  { ...call, request: { ...request, options: { ...request.options, maxTokens } } });
+
 async function answered(call: ChatCall): Promise<Response> {
   const { config, request } = call;
   // A renewal keeps running once the visitor stops, since the gateway may already have spent the refresh token it
@@ -194,6 +216,15 @@ async function answered(call: ChatCall): Promise<Response> {
   if (response.status === 401 && sent) {
     config.onRefused(sent);
   }
+  if (response.ok) {
+    return response;
+  }
+  const refused = await refusalOf(config, response);
+  const limit = affordableLimit(refused);
+  if (!limit) {
+    throw refused;
+  }
+  response = await send(limitedTo(limit, call), bearerOf(sent));
   if (!response.ok) {
     throw await refusalOf(config, response);
   }

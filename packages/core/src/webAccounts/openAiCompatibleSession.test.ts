@@ -349,6 +349,21 @@ test('a 403 keeps the credential: a flagged question is refused, and a spent bud
   assert.deepEqual(refused, []);
 });
 
+test('a 429 of the pool OpenRouter\'s accounts share reads as a busy provider, not as an account limit', async () => {
+  // As OpenRouter answered on 26 December 2026.
+  const busy = {
+    code: 429, message: 'Provider returned error',
+    metadata: {
+      raw: 'google/gemma-4-26b-a4b-it:free is temporarily rate-limited upstream. Please retry shortly, or add your own '
+        + 'provider key to use your own limits: https://openrouter.ai/workspaces/default/byok',
+      provider_name: 'Google AI Studio', is_byok: false, provider_error_code: '429',
+      limit_source: 'upstream_provider_shared_pool',
+    },
+  };
+  const { fetch } = played([Response.json({ error: busy }, { status: 429 })]);
+  await assert.rejects(webSession(config(fetch)).chat({ messages: [] }), { status: 429, code: 'provider_down' });
+});
+
 test('a refusal longer than 4096 characters keeps its message and code', async () => {
   // OpenRouter's content policy 403 carries the provider's whole payload in `metadata.raw`, however long it is.
   const raw = JSON.stringify({ error: { type: 'invalid_request_error', message: 'Blocked. '.repeat(600) } });

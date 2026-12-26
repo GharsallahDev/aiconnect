@@ -100,7 +100,9 @@ export function failureCodeOf(error: unknown): WalletFailureCode | null {
 // `invalid_api_key`, which providers that copy its codes give too, and Google's reason `API_KEY_INVALID`.
 // OpenRouter numbers its codes with the status, so a 402 or a 403 that a budget stopped is told from other
 // refusals by its `limit_source`: the key's own limit, one its workspace or a guardrail sets, or the in flight
-// budget, whose 402 is temporary and carries Retry-After, so it reads as a limit reached for now.
+// budget, whose 402 is temporary and carries Retry-After, so it reads as a limit reached for now. A 429 can come from
+// the pool that all of OpenRouter's accounts share at a model's provider: the model is busy for a moment, and the
+// visitor's account reached no limit.
 const PROVIDER_CODES: Record<string, WalletFailureCode> = {
   plan_inactive: 'plan_inactive',
   plan_budget_spent: 'plan_budget_spent',
@@ -124,6 +126,7 @@ const PROVIDER_CODES: Record<string, WalletFailureCode> = {
   openrouter_workspace_budget: 'account_limit',
   openrouter_guardrail_budget: 'account_limit',
   openrouter_in_flight_budget: 'account_limit',
+  upstream_provider_shared_pool: 'provider_down',
 };
 
 const PAYMENT_REQUIRED = 402;
